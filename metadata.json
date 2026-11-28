@@ -1,6 +1,6 @@
 {
   "name": "FinSight Contábil AI",
-  "description": "Plataforma analítica executiva para análise fundamentalista de Balanço Patrimonial, DRE e Balancetes (CPC 00/26, Assaf Neto) com diagnóstico por IA e simulador de sensibilidade.",
+  "description": "Plataforma analítica executiva para diagnóstico fundamentalista de Balanço Patrimonial, DRE e Balancetes com simulador de sensibilidade e fallback configurável via OpenRouter.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

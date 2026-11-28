@@ -1,0 +1,57 @@
+Crie uma aplicação web analítica, minimalista e de nível executivo chamada "FinSight Contábil AI" para análise de demonstrações financeiras (Balanço Patrimonial, DRE e Balancetes), baseada na metodologia de análise fundamentalista (Assaf Neto, CPC 00/26).
+
+### 1. DESIGN SYSTEM E EXPERIÊNCIA DO USUÁRIO (UI/UX)
+- **Estética:** Minimalista, limpa, alta legibilidade, inspirada em ferramentas financeiras modernas (Stripe / Linear). Fundo claro (#F8FAFC), cards brancos (#FFFFFF) com bordas sutis (#E2E8F0), tipografia tabular (`tabular-nums`) para alinhamento perfeito de valores monetários e percentuais.
+- **Paleta Semântica:** Azul-ardósia (#0F172A) para textos principais, Esmeralda (#059669) para indicadores saudáveis/positivos, Âmbar (#D97706) para atenção moderada e Carmesim (#DC2626) para riscos elevados/críticos.
+- **Área de Upload Inteligente:** Drag-and-drop na tela inicial aceitando múltiplos formatos: `.pdf`, `.xlsx`, `.xls`, `.csv` e `.docx`.
+  - Use a biblioteca `xlsx` (SheetJS) no cliente para converter planilhas Excel/CSV em texto estruturado/Markdown.
+  - Use `mammoth` no cliente para extrair texto/tabelas de arquivos `.docx`.
+  - Envie arquivos `.pdf` diretamente via inlineData (multimodalidade nativa do Gemini).
+  - Inclua um botão "Carregar Balanço de Exemplo" com dados realistas de uma empresa comercial/industrial brasileira (2024 vs 2025) para teste imediato em sala de aula.
+
+### 2. INTELIGÊNCIA ARTIFICIAL E SYSTEM INSTRUCTIONS (GEMINI API)
+Utilize o modelo `gemini-2.5-pro` (ou `gemini-2.5-flash` com thinking ativado) com `responseMimeType: "application/json"` e um `responseSchema` rigoroso.
+
+Configure as **System Instructions** do modelo exatamente com esta persona e regras:
+- **Papel:** Analista Financeiro Especialista em Demonstrações Contábeis Brasileiras (CPCs, Análise Horizontal/Vertical, Liquidez, Estrutura de Capital, Rentabilidade e Modelo Fleuriet/DuPont).
+- **Conduta Analítica:** Nunca invente dados ausentes. Diferencie fato numérico de interpretação. Se faltar alguma conta essencial (ex: Estoques ou Despesa Financeira), sinalize a limitação no campo de auditoria de dados e retorne `null` no indicador dependente, sem alucinar valores.
+- **Tarefas Analíticas Obrigatórias:**
+  1. Estruturar os saldos principais do Balanço (AC, Disponível, Clientes, Estoques, ANC, Imobilizado, PC, PNC, Dívida Onerosa Bruta, PL) e da DRE (Receita Líquida, Custos/CMV, Lucro Bruto, Despesas Operacionais, EBIT/Resultado Operacional, Resultado Financeiro, Lucro Líquido) para o período atual e anterior (se houver).
+  2. Executar Análise Horizontal (variação %) e Vertical (% sobre Ativo Total e Receita Líquida).
+  3. Calcular todos os indicadores fundamentalistas: Liquidez (Corrente, Seca, Imediata, Capital de Giro Líquido), Estrutura de Capital (Endividamento Geral, Participação de Capital de Terceiros, Imobilização do PL, Composição do Endividamento) e Rentabilidade (Margem Bruta, Margem Operacional, Margem Líquida, ROA, ROE).
+  4. Classificar os riscos (Baixo, Moderado, Elevado, Crítico) nas dimensões: Liquidez, Operacional, Patrimonial, Endividamento e Rentabilidade.
+
+### 3. ARQUITETURA DA INTERFACE (4 ABAS ESPECÍFICAS + BARRA DE AUDITORIA)
+Após o processamento do arquivo, exiba no topo uma **Faixa de Conferência de Dados Extraídos** (mostrando Empresa/Período identificado, Ativo Total, Receita Líquida, Lucro Líquido e eventuais alertas de dados ausentes) e a navegação em **4 Abas Claras**:
+
+#### ABA 1: Resumo Técnico Executivo (Para Não Contadores)
+- Exiba o **Diagnóstico em Exatamente 3 Parágrafos** claros, objetivos e sem jargão excessivo:
+  - *Parágrafo 1:* Saúde operacional, geração de receita e eficiência de custos/margens.
+  - *Parágrafo 2:* Equilíbrio financeiro, liquidez de curto prazo e peso do endividamento.
+  - *Parágrafo 3:* Veredito gerencial (a empresa gera ou destrói valor?), principal risco e prioridade imediata de ação.
+- Ao lado ou abaixo, exiba um **Painel de Classificação de Riscos** (badges visuais para Liquidez, Operacional, Patrimonial, Endividamento e Rentabilidade) e o **Quadro de Conclusão Executiva** (Situação Atual, Principal Problema, Principal Risco, Prioridade de Correção).
+
+#### ABA 2: Indicadores Fundamentalistas
+- Organize os cards em 3 seções limpas: **Liquidez & Capital de Giro**, **Estrutura de Capital & Endividamento** e **Rentabilidade & Retorno**.
+- Cada card deve exibir:
+  - Nome do indicador e valor calculado em destaque.
+  - Badge de status (Saudável, Atenção, Crítico) baseado em parâmetros clássicos de finanças corporativas.
+  - Interpretação prática em 1 frase curta.
+  - Botão/Tooltip discreto ("Ver memória de cálculo") que revela a **Fórmula** e a **Substituição Numérica** exata extraída do balanço.
+
+#### ABA 3: Destaques Positivos & Pontos de Atenção
+- Layout dividido em duas colunas equilibradas:
+  - **Coluna Esquerda — Destaques Positivos (Alavancas de Valor):** Cards com borda lateral verde mostrando as linhas do Balanço/DRE com melhor desempenho (ex: expansão de margem, redução de passivo oneroso, ganho de liquidez), trazendo a variação Horizontal/Vertical e o impacto financeiro.
+  - **Coluna Direita — Pontos de Atenção & Fragilidades:** Cards com borda lateral âmbar/vermelha apontando anomalias, descasamento de prazos, dependência de capital de terceiros ou compressão operacional, com recomendação prática.
+
+#### ABA 4: Simulador Técnico de Projeções & Sensibilidade (100% Interativo no Cliente)
+- Esta aba deve usar os números extraídos da empresa (Ano Base) para permitir que o usuário simule cenários em tempo real via sliders e inputs numéricos (cálculo determinístico instantâneo em TypeScript, sem chamar a IA novamente):
+  - **Controles Configuráveis pelo Usuário:**
+    1. *Variação na Receita Líquida (%):* slider de `-30%` a `+50%`.
+    2. *Comportamento/Elasticidade dos Custos e Despesas:* usuário define o percentual de Custos Variáveis (que acompanham a receita) vs. Custos/Despesas Fixas (que sofrem inflação configurável de `0%` a `+20%`).
+    3. *Curva de Juros (Choque na Taxa Básica / CDI):* variação em pontos percentuais (`-4,0 p.p.` a `+6,0 p.p.`) aplicada sobre a Dívida Onerosa Bruta / Despesa Financeira.
+    4. *Amortização ou Captação de Nova Dívida (R$):* input para simular aumento ou quitação de empréstimos.
+  - **Saídas Visuais Dinâmicas da Simulação (atualizadas em tempo real):**
+    - Cards comparativos (**Cenário Base vs. Cenário Projetado**): Receita Projetada, EBITDA/EBIT Projetado, Despesa Financeira Projetada, Lucro Líquido Projetado, Margem Líquida Projetada.
+    - **Termômetro de Risco de Endividamento:** Cálculo automático do **Índice de Cobertura de Juros (EBIT / Despesa Financeira)** e **Dívida Líquida / EBIT**, alertando visualmente caso a alta de juros ou queda de receita torne o lucro líquido negativo ou leve a cobertura de juros para abaixo de `1,5x`.
+    - Gráfico comparativo limpo (usando Recharts ou SVG nativo) mostrando o impacto da variação de receita, custos e juros na última linha (Lucro Líquido).

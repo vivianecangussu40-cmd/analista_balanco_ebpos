@@ -1,462 +1,328 @@
-import { useEffect, useState } from 'react';
-import { UploadView } from './components/UploadView';
-import { AuditBanner } from './components/AuditBanner';
-import { TabResumoExecutivo } from './components/TabResumoExecutivo';
-import { TabIndicadores } from './components/TabIndicadores';
-import { TabDestaquesAtencao } from './components/TabDestaquesAtencao';
-import { TabSimulador } from './components/TabSimulador';
-import { TabFallbackConfig } from './components/TabFallbackConfig';
-import { StatementsModal } from './components/StatementsModal';
-import { parseFinancialFile } from './utils/fileParser';
-import { SAMPLE_COMPANY_ANALYSIS } from './data/sampleStatement';
+import { useEffect, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { TopBar, type WorkspaceView } from './components/TopBar';
+import { UploadWorkspace } from './components/UploadWorkspace';
+import { AuditStrip } from './components/AuditStrip';
+import { TabExecutiveSummary } from './components/TabExecutiveSummary';
+import { TabIndicators } from './components/TabIndicators';
+import { TabHighlightsAttention } from './components/TabHighlightsAttention';
+import { TabSimulator } from './components/TabSimulator';
+import { TabAIFallback } from './components/TabAIFallback';
+import {
+  SAMPLE_COMPANY_FILENAME,
+  SAMPLE_FINANCIAL_STATEMENT_TEXT,
+} from './data/sampleBalanceSheet';
+import type { ParsedUploadPayload } from './utils/fileParser';
 import type {
-  ActiveTab,
-  AIProviderType,
-  FallbackProviderEntry,
-  FallbackSettings,
+  AIConfig,
+  AIExecutionMeta,
+  ExecutionLogEntry,
   FinancialAnalysisResult,
+  ServerHealthStatus,
 } from './types/financial';
 
-const ANALYSIS_TABS: Array<{ id: ActiveTab; label: string; shortLabel: string }> = [
-  { id: 'resumo', label: 'Resumo Executivo', shortLabel: 'Resumo' },
-  { id: 'indicadores', label: 'Indicadores', shortLabel: 'Indicadores' },
-  { id: 'destaques', label: 'Destaques & Riscos', shortLabel: 'Destaques' },
-  { id: 'simulador', label: 'Simulador', shortLabel: 'Simulador' },
-  { id: 'fallback', label: 'Fallback IA', shortLabel: 'Fallback IA' },
+type ReportTab = 'resumo' | 'indicadores' | 'destaques' | 'simulador' | 'fallback';
+
+const INITIAL_AI_CONFIG: AIConfig = {
+  primaryModel: 'gemini-4-hydrogen',
+  thinkingLevel: 'LOW',
+  openRouter: {
+    enabled: false,
+    apiKey: '',
+    model: 'anthropic/claude-3.5-sonnet',
+    temperature: 0.1,
+    simulatePrimaryFailure: false,
+  },
+};
+
+const LOADING_STAGES = [
+  'Etapas 1–3 · Confirmando saldos principais e verificando suficiência contábil...',
+  'Etapas 4–5 · Estruturando Balanço/DRE e calculando AH, AV e 13 indicadores...',
+  'Etapas 6–8 · Classificando riscos nas 5 dimensões e redigindo diagnóstico executivo...',
 ];
 
-const FALLBACK_PREFS_KEY = 'finsight_multi_ai_fallback_prefs_v2';
-
-const DEFAULT_PROVIDER: FallbackProviderEntry = {
-  id: 'default-openrouter',
-  label: 'OpenRouter Principal',
-  provider: 'openrouter',
-  model: 'openai/gpt-4.1',
-  apiKey: '',
-  enabled: true,
-};
-
-function loadNonSecretFallbackSettings(): FallbackSettings {
-  try {
-    const raw = localStorage.getItem(FALLBACK_PREFS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<{
-        globalEnabled: boolean;
-        timeoutSeconds: number;
-        simulatePrimaryFailure: boolean;
-        providers: Array<Omit<FallbackProviderEntry, 'apiKey'>>;
-      }>;
-      const providers: FallbackProviderEntry[] = Array.isArray(parsed.providers)
-        ? parsed.providers.map((p, idx) => ({
-            id: p.id || `fb-${idx}`,
-            label: p.label || 'IA Secundária',
-            provider: p.provider || 'openrouter',
-            model: p.model || 'openai/gpt-4.1',
-            customEndpoint: p.customEndpoint,
-            enabled: typeof p.enabled === 'boolean' ? p.enabled : true,
-            apiKey: '',
-          }))
-        : [DEFAULT_PROVIDER];
-
-      return {
-        globalEnabled:
-          typeof parsed.globalEnabled === 'boolean' ? parsed.globalEnabled : true,
-        timeoutSeconds:
-          typeof parsed.timeoutSeconds === 'number'
-            ? Math.min(90, Math.max(15, parsed.timeoutSeconds))
-            : 45,
-        simulatePrimaryFailure: Boolean(parsed.simulatePrimaryFailure),
-        providers,
-      };
-    }
-  } catch {
-    // ignore storage read issues
-  }
-  return {
-    globalEnabled: true,
-    timeoutSeconds: 45,
-    simulatePrimaryFailure: false,
-    providers: [DEFAULT_PROVIDER],
-  };
-}
-
-const INITIAL_SERVER_KEYS: Record<AIProviderType, boolean> = {
-  openrouter: false,
-  openai: false,
-  anthropic: false,
-  groq: false,
-  deepseek: false,
-  mistral: false,
-  custom_openai: false,
-};
-
 export default function App() {
+  const [view, setView] = useState<WorkspaceView>('upload');
+  const [activeTab, setActiveTab] = useState<ReportTab>('resumo');
+  const [aiConfig, setAiConfig] = useState<AIConfig>(INITIAL_AI_CONFIG);
+  const [health, setHealth] = useState<ServerHealthStatus | null>(null);
+
+  const [lastPayload, setLastPayload] = useState<ParsedUploadPayload | null>(null);
   const [analysis, setAnalysis] = useState<FinancialAnalysisResult | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('resumo');
-  const [preUploadView, setPreUploadView] = useState<'upload' | 'fallback'>('upload');
+  const [meta, setMeta] = useState<AIExecutionMeta | null>(null);
+  const [executionLogs, setExecutionLogs] = useState<ExecutionLogEntry[]>([]);
+
   const [isLoading, setIsLoading] = useState(false);
-  const [loadingStage, setLoadingStage] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [showStatements, setShowStatements] = useState(false);
+  const [loadingStageIdx, setLoadingStageIdx] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [serverKeys, setServerKeys] =
-    useState<Record<AIProviderType, boolean>>(INITIAL_SERVER_KEYS);
-  const [primaryModel, setPrimaryModel] = useState('gemini-4-hydrogen');
-
-  // API keys remain strictly in React state memory; only non-secret prefs are stored
-  const [fallbackSettings, setFallbackSettings] = useState<FallbackSettings>(() =>
-    loadNonSecretFallbackSettings()
-  );
+  const stageIntervalRef = useRef<number | null>(null);
 
   useEffect(() => {
-    fetch('/api/ai-config/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          status: {
-            primaryModel?: string;
-            serverKeys?: Partial<Record<AIProviderType, boolean>>;
-            defaultOpenRouterModel?: string;
-          } | null
-        ) => {
-          if (!status) return;
-          if (status.primaryModel) setPrimaryModel(status.primaryModel);
-          if (status.serverKeys) {
-            setServerKeys((prev) => ({ ...prev, ...status.serverKeys }));
-          }
-          if (
-            status.defaultOpenRouterModel &&
-            !localStorage.getItem(FALLBACK_PREFS_KEY)
-          ) {
-            setFallbackSettings((prev) => ({
-              ...prev,
-              providers: prev.providers.map((p) =>
-                p.id === 'default-openrouter'
-                  ? { ...p, model: status.defaultOpenRouterModel || p.model }
-                  : p
-              ),
-            }));
-          }
-        }
-      )
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: ServerHealthStatus | null) => {
+        if (data) setHealth(data);
+      })
       .catch(() => {
-        // ignore status check error
+        // Silent fallback if health endpoint is momentarily unreachable
       });
   }, []);
 
-  const handleFallbackSettingsChange = (next: FallbackSettings) => {
-    setFallbackSettings(next);
-    try {
-      const nonSecretPrefs = {
-        globalEnabled: next.globalEnabled,
-        timeoutSeconds: next.timeoutSeconds,
-        simulatePrimaryFailure: next.simulatePrimaryFailure,
-        providers: next.providers.map((p) => ({
-          id: p.id,
-          label: p.label,
-          provider: p.provider,
-          model: p.model,
-          customEndpoint: p.customEndpoint,
-          enabled: p.enabled,
-        })),
-      };
-      localStorage.setItem(FALLBACK_PREFS_KEY, JSON.stringify(nonSecretPrefs));
-    } catch {
-      // ignore storage write issues
+  useEffect(() => {
+    if (isLoading) {
+      setLoadingStageIdx(0);
+      stageIntervalRef.current = window.setInterval(() => {
+        setLoadingStageIdx((prev) => (prev + 1) % LOADING_STAGES.length);
+      }, 3200);
+    } else if (stageIntervalRef.current !== null) {
+      window.clearInterval(stageIntervalRef.current);
+      stageIntervalRef.current = null;
     }
-  };
 
-  const handleFileSelected = async (file: File) => {
-    setError(null);
+    return () => {
+      if (stageIntervalRef.current !== null) {
+        window.clearInterval(stageIntervalRef.current);
+      }
+    };
+  }, [isLoading]);
+
+  const runAnalysis = async (payload: ParsedUploadPayload) => {
     setIsLoading(true);
-    setLoadingStage('Lendo e estruturando o documento contábil...');
+    setErrorMessage(null);
+    setLastPayload(payload);
+    setView('upload');
+
+    const startedAt = Date.now();
 
     try {
-      const payload = await parseFinancialFile(file);
-      const activeReadyCount = fallbackSettings.globalEnabled
-        ? fallbackSettings.providers.filter(
-            (p) =>
-              p.enabled &&
-              (Boolean(p.apiKey.trim()) || Boolean(serverKeys[p.provider]))
-          ).length
-        : 0;
-
-      setLoadingStage(
-        activeReadyCount > 0
-          ? `Executando análise fundamentalista (${activeReadyCount} ${
-              activeReadyCount === 1 ? 'IA de contingência ativa' : 'IAs de contingência ativas'
-            })...`
-          : 'Executando análise horizontal/vertical, indicadores e diagnóstico fundamentalista...'
-      );
-
       const response = await fetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...payload,
-          fallbackConfig: {
-            globalEnabled: fallbackSettings.globalEnabled,
-            timeoutSeconds: fallbackSettings.timeoutSeconds,
-            simulatePrimaryFailure: fallbackSettings.simulatePrimaryFailure,
-            providers: fallbackSettings.providers.map((p) => ({
-              id: p.id,
-              label: p.label,
-              provider: p.provider,
-              model: p.model.trim(),
-              apiKey: p.apiKey.trim() || undefined,
-              customEndpoint: p.customEndpoint?.trim() || undefined,
-              enabled: p.enabled,
-            })),
-          },
+          fileName: payload.fileName,
+          textContent: payload.textContent,
+          pdfBase64: payload.pdfBase64,
+          primaryModel: aiConfig.primaryModel,
+          thinkingLevel: aiConfig.thinkingLevel,
+          openRouter: aiConfig.openRouter,
         }),
       });
 
-      const body = await response.json();
-
-      if (!response.ok) {
+      const rawText = await response.text();
+      let data: {
+        error?: string;
+        analysis?: FinancialAnalysisResult;
+        meta?: AIExecutionMeta;
+      };
+      try {
+        data = JSON.parse(rawText);
+      } catch {
         throw new Error(
-          body?.error || 'Falha na comunicação com o motor de análise.'
+          `O servidor retornou uma resposta inesperada (HTTP ${response.status}). Tente novamente em instantes.`
         );
       }
 
-      setAnalysis(body as FinancialAnalysisResult);
+      if (!response.ok || !data.analysis || !data.meta) {
+        throw new Error(data.error || 'Falha ao processar a demonstração financeira.');
+      }
+
+      const resultAnalysis = data.analysis;
+      const resultMeta = data.meta;
+
+      setAnalysis(resultAnalysis);
+      setMeta(resultMeta);
       setActiveTab('resumo');
-    } catch (err: unknown) {
-      const message =
+      setView('report');
+
+      setExecutionLogs((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: resultMeta.timestamp,
+          fileName: payload.fileName,
+          provider: resultMeta.provider,
+          model: resultMeta.model,
+          fallbackUsed: resultMeta.fallbackUsed,
+          primaryError: resultMeta.primaryError,
+          durationMs: resultMeta.durationMs,
+          status: 'sucesso',
+        },
+        ...prev,
+      ]);
+    } catch (err) {
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Erro inesperado ao processar o arquivo.';
-      setError(message);
+          : 'Erro inesperado ao comunicar com o servidor de análise.';
+      setErrorMessage(msg);
+
+      setExecutionLogs((prev) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: new Date().toISOString(),
+          fileName: payload.fileName,
+          provider: aiConfig.openRouter.enabled ? 'openrouter' : 'gemini',
+          model: aiConfig.openRouter.enabled
+            ? aiConfig.openRouter.model
+            : aiConfig.primaryModel,
+          fallbackUsed: aiConfig.openRouter.enabled,
+          durationMs: Date.now() - startedAt,
+          status: 'erro',
+          errorMessage: msg,
+        },
+        ...prev,
+      ]);
     } finally {
       setIsLoading(false);
-      setLoadingStage('');
     }
   };
 
   const handleLoadSample = () => {
-    setError(null);
-    setAnalysis(SAMPLE_COMPANY_ANALYSIS);
-    setActiveTab('resumo');
+    const samplePayload: ParsedUploadPayload = {
+      fileName: SAMPLE_COMPANY_FILENAME,
+      fileType: 'spreadsheet',
+      fileSizeBytes: new Blob([SAMPLE_FINANCIAL_STATEMENT_TEXT]).size,
+      textContent: SAMPLE_FINANCIAL_STATEMENT_TEXT,
+      previewSummary: 'Metalúrgica e Distribuidora Vale do Sul S.A. (2024 vs. 2025)',
+    };
+    void runAnalysis(samplePayload);
   };
 
-  const handleResetAnalysis = () => {
-    setAnalysis(null);
-    setError(null);
-    setShowStatements(false);
-    setActiveTab('resumo');
-    setPreUploadView('upload');
+  const handleResetReport = () => {
+    setErrorMessage(null);
+    setView('upload');
   };
+
+  const handleNavigate = (nextView: WorkspaceView) => {
+    setView(nextView);
+    if (nextView === 'report' && activeTab === 'fallback') {
+      setActiveTab('resumo');
+    }
+  };
+
+  const reportTabs: Array<{ id: ReportTab; label: string }> = [
+    { id: 'resumo', label: 'Resumo Executivo' },
+    { id: 'indicadores', label: 'Indicadores Fundamentalistas' },
+    { id: 'destaques', label: 'Destaques & Atenção' },
+    { id: 'simulador', label: 'Simulador de Projeções' },
+    { id: 'fallback', label: 'Camada IA & Fallback' },
+  ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
-      {/* Top Bar Contract: 3-Zone Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-8 px-4 sm:px-6">
-          {/* Zone 1: Single-element Brand Wordmark */}
-          <button
-            type="button"
-            onClick={handleResetAnalysis}
-            className="font-display whitespace-nowrap shrink-0 text-base font-bold tracking-tight text-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] sm:text-lg"
-          >
-            FinSight Contábil AI
-          </button>
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+      <TopBar
+        currentView={view}
+        hasReport={Boolean(analysis)}
+        onNavigate={handleNavigate}
+        onLoadSample={handleLoadSample}
+        onResetReport={handleResetReport}
+        isLoading={isLoading}
+      />
 
-          {/* Zone 2: Single-line navigation links */}
-          {analysis ? (
-            <nav
-              aria-label="Navegação da análise"
-              className="hidden items-center gap-6 md:flex"
-            >
-              {ANALYSIS_TABS.map((tab) => {
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`relative whitespace-nowrap shrink-0 py-5 text-sm font-medium transition-colors ${
-                      isActive
-                        ? 'text-[#0F172A]'
-                        : 'text-slate-500 hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {tab.label}
-                    {isActive && (
-                      <span className="absolute inset-x-0 bottom-0 h-0.5 bg-[#0F172A]" />
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          ) : (
-            <nav
-              aria-label="Navegação principal"
-              className="hidden items-center gap-6 md:flex"
-            >
-              <button
-                type="button"
-                onClick={() => setPreUploadView('upload')}
-                className={`relative whitespace-nowrap shrink-0 py-5 text-sm font-medium transition-colors ${
-                  preUploadView === 'upload'
-                    ? 'text-[#0F172A]'
-                    : 'text-slate-500 hover:text-[#0F172A]'
-                }`}
-              >
-                Analisar Arquivo
-                {preUploadView === 'upload' && (
-                  <span className="absolute inset-x-0 bottom-0 h-0.5 bg-[#0F172A]" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreUploadView('fallback')}
-                className={`relative whitespace-nowrap shrink-0 py-5 text-sm font-medium transition-colors ${
-                  preUploadView === 'fallback'
-                    ? 'text-[#0F172A]'
-                    : 'text-slate-500 hover:text-[#0F172A]'
-                }`}
-              >
-                Fallback IA
-                {preUploadView === 'fallback' && (
-                  <span className="absolute inset-x-0 bottom-0 h-0.5 bg-[#0F172A]" />
-                )}
-              </button>
-            </nav>
-          )}
-
-          {/* Zone 3: Primary Action */}
-          <div className="shrink-0">
-            {analysis ? (
-              <button
-                type="button"
-                onClick={handleResetAnalysis}
-                className="whitespace-nowrap shrink-0 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A]"
-              >
-                Nova Análise
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={handleLoadSample}
-                className="whitespace-nowrap shrink-0 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] disabled:opacity-50"
-              >
-                Balanço de Exemplo
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      {!analysis ? (
-        <main className="pb-16">
-          {/* Mobile tab strip before upload */}
-          <div className="border-b border-[#E2E8F0] bg-white md:hidden">
-            <div className="mx-auto flex max-w-[1280px] gap-1 px-4 py-2">
-              <button
-                type="button"
-                onClick={() => setPreUploadView('upload')}
-                className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  preUploadView === 'upload'
-                    ? 'bg-[#0F172A] text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Analisar Arquivo
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreUploadView('fallback')}
-                className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  preUploadView === 'fallback'
-                    ? 'bg-[#0F172A] text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Fallback IA
-              </button>
-            </div>
-          </div>
-
-          {preUploadView === 'upload' ? (
-            <UploadView
-              onFileSelected={handleFileSelected}
-              onLoadSample={handleLoadSample}
-              isLoading={isLoading}
-              loadingStage={loadingStage}
-              error={error}
-            />
-          ) : (
-            <div className="px-4 pt-8 sm:px-6 lg:pt-10">
-              <TabFallbackConfig
-                settings={fallbackSettings}
-                onChange={handleFallbackSettingsChange}
-                serverKeys={serverKeys}
-                primaryModel={primaryModel}
-              />
-            </div>
-          )}
-        </main>
-      ) : (
-        <main className="pb-16">
-          <AuditBanner
-            analysis={analysis}
-            onOpenStatements={() => setShowStatements(true)}
+      <div className="flex-1">
+        {view === 'upload' && (
+          <UploadWorkspace
+            onSubmitDocument={(payload) => void runAnalysis(payload)}
+            onLoadSample={handleLoadSample}
+            onOpenAIConfig={() => setView('ai-config')}
+            isLoading={isLoading}
+            loadingStage={LOADING_STAGES[loadingStageIdx]}
+            errorMessage={errorMessage}
+            aiConfig={aiConfig}
           />
+        )}
 
-          {/* Mobile / Compact Tab Bar */}
-          <div className="border-b border-[#E2E8F0] bg-white md:hidden">
-            <div className="mx-auto flex max-w-[1280px] gap-1 overflow-x-auto px-4 py-2">
-              {ANALYSIS_TABS.map((tab) => {
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                      isActive
-                        ? 'bg-[#0F172A] text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-[#0F172A]'
-                    }`}
-                  >
-                    {tab.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mx-auto max-w-[1280px] px-4 pt-8 sm:px-6">
-            {activeTab === 'resumo' && (
-              <TabResumoExecutivo analysis={analysis} />
-            )}
-            {activeTab === 'indicadores' && (
-              <TabIndicadores analysis={analysis} />
-            )}
-            {activeTab === 'destaques' && (
-              <TabDestaquesAtencao analysis={analysis} />
-            )}
-            {activeTab === 'simulador' && <TabSimulador analysis={analysis} />}
-            {activeTab === 'fallback' && (
-              <TabFallbackConfig
-                settings={fallbackSettings}
-                onChange={handleFallbackSettingsChange}
-                serverKeys={serverKeys}
-                primaryModel={primaryModel}
-              />
-            )}
-          </div>
-
-          {showStatements && (
-            <StatementsModal
-              analysis={analysis}
-              onClose={() => setShowStatements(false)}
+        {view === 'ai-config' && (
+          <main className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 lg:py-10">
+            <TabAIFallback
+              config={aiConfig}
+              onChange={setAiConfig}
+              health={health}
+              executionLogs={executionLogs}
             />
-          )}
-        </main>
-      )}
+          </main>
+        )}
+
+        {view === 'report' && analysis && meta && (
+          <main className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-6">
+            {/* Top Audit & Data Verification Strip */}
+            <AuditStrip
+              analysis={analysis}
+              meta={meta}
+              fileName={lastPayload?.fileName || 'Demonstrativo Contábil'}
+            />
+
+            {/* 4 Analytical Tabs + AI Fallback Tab + Re-run button */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-3">
+              <div
+                role="tablist"
+                aria-label="Seções do diagnóstico financeiro"
+                className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full"
+              >
+                {reportTabs.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      role="tab"
+                      type="button"
+                      aria-selected={isActive}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-white text-[#0F172A] shadow-xs'
+                          : 'text-slate-600 hover:text-[#0F172A]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {lastPayload && (
+                <button
+                  type="button"
+                  onClick={() => void runAnalysis(lastPayload)}
+                  disabled={isLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-[#0F172A] bg-white border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Reanalisar com configuração atual
+                </button>
+              )}
+            </div>
+
+            {/* Tab Viewport */}
+            <div className="pt-1">
+              {activeTab === 'resumo' && <TabExecutiveSummary analysis={analysis} />}
+              {activeTab === 'indicadores' && <TabIndicators analysis={analysis} />}
+              {activeTab === 'destaques' && <TabHighlightsAttention analysis={analysis} />}
+              {activeTab === 'simulador' && <TabSimulator analysis={analysis} />}
+              {activeTab === 'fallback' && (
+                <TabAIFallback
+                  config={aiConfig}
+                  onChange={setAiConfig}
+                  health={health}
+                  executionLogs={executionLogs}
+                />
+              )}
+            </div>
+          </main>
+        )}
+      </div>
+
+      {/* Quiet Executive Footer */}
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+          <span>
+            FinSight Contábil AI · Metodologia Fundamentalista (Assaf Neto · CPC 00 &amp; CPC 26)
+          </span>
+          <span>
+            Confidencialidade estrita: dados contábeis permanecem apenas na sessão ativa.
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }

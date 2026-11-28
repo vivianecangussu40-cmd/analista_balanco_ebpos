@@ -1,180 +1,159 @@
 export type RiskLevel = 'Baixo' | 'Moderado' | 'Elevado' | 'Crítico';
 export type IndicatorStatus = 'Saudável' | 'Atenção' | 'Crítico' | 'Indisponível';
-export type IndicatorUnit = 'x' | '%' | 'moeda';
 
-export interface PeriodValue {
-  atual: number | null;
-  anterior: number | null;
+export interface BalanceSheetSnapshot {
+  ativoTotal: number | null;
+  ativoCirculante: number | null;
+  disponivel: number | null;
+  clientes: number | null;
+  estoques: number | null;
+  ativoNaoCirculante: number | null;
+  imobilizado: number | null;
+  passivoTotal: number | null;
+  passivoCirculante: number | null;
+  passivoNaoCirculante: number | null;
+  dividaOnerosaBruta: number | null;
+  patrimonioLiquido: number | null;
 }
 
-export interface StatementLineItem {
+export interface DreSnapshot {
+  receitaBruta: number | null;
+  deducoesReceita: number | null;
+  receitaLiquida: number | null;
+  custosCmv: number | null;
+  lucroBruto: number | null;
+  despesasOperacionais: number | null;
+  ebit: number | null;
+  resultadoFinanceiro: number | null;
+  despesaFinanceira: number | null;
+  resultadoAntesIr: number | null;
+  lucroLiquido: number | null;
+}
+
+export interface AhAvLineItem {
+  demonstrativo: 'Balanço' | 'DRE';
   conta: string;
-  grupo:
-    | 'Ativo Circulante'
-    | 'Ativo Não Circulante'
-    | 'Passivo Circulante'
-    | 'Passivo Não Circulante'
-    | 'Patrimônio Líquido'
-    | 'DRE'
-    | 'Totais';
-  valorAtual: number | null;
   valorAnterior: number | null;
-  ahPercent: number | null;
-  avAtualPercent: number | null;
-  avAnteriorPercent: number | null;
-}
-
-export interface AuditoriaDados {
-  empresa: string;
-  cnpj: string | null;
-  periodoAtual: string;
-  periodoAnterior: string | null;
-  moedaUnidade: string;
-  qualidadeDados: 'Completa' | 'Parcial' | 'Limitada';
-  alertasDadosAusentes: string[];
-  observacoesMetodologicas: string;
-}
-
-export interface SaldosBalanco {
-  ativoTotal: PeriodValue;
-  ativoCirculante: PeriodValue;
-  disponivel: PeriodValue;
-  clientes: PeriodValue;
-  estoques: PeriodValue;
-  ativoNaoCirculante: PeriodValue;
-  imobilizado: PeriodValue;
-  passivoCirculante: PeriodValue;
-  passivoNaoCirculante: PeriodValue;
-  dividaOnerosaBruta: PeriodValue;
-  patrimonioLiquido: PeriodValue;
-}
-
-export interface SaldosDre {
-  receitaLiquida: PeriodValue;
-  custosCmv: PeriodValue;
-  lucroBruto: PeriodValue;
-  despesasOperacionais: PeriodValue;
-  ebit: PeriodValue;
-  receitaFinanceira: PeriodValue;
-  despesaFinanceira: PeriodValue;
-  resultadoFinanceiro: PeriodValue;
-  irCsll: PeriodValue;
-  lucroLiquido: PeriodValue;
-}
-
-export interface RiskItem {
-  nivel: RiskLevel;
-  justificativa: string;
-}
-
-export interface ResumoExecutivo {
-  paragrafo1SaudeOperacional: string;
-  paragrafo2EquilibrioFinanceiro: string;
-  paragrafo3VereditoGerencial: string;
-  classificacaoRiscos: {
-    liquidez: RiskItem;
-    operacional: RiskItem;
-    patrimonial: RiskItem;
-    endividamento: RiskItem;
-    rentabilidade: RiskItem;
-  };
-  quadroConclusao: {
-    situacaoAtual: string;
-    principalProblema: string;
-    principalRisco: string;
-    prioridadeCorrecao: string;
-  };
+  valorAtual: number | null;
+  variacaoHorizontalPct: number | null;
+  analiseVerticalAtualPct: number | null;
+  analiseVerticalAnteriorPct: number | null;
 }
 
 export interface FundamentalIndicator {
   id: string;
   nome: string;
-  valorAtual: number | null;
+  categoria: 'Liquidez' | 'Estrutura' | 'Rentabilidade';
+  valor: number | null;
+  unidade: 'x' | '%' | 'R$';
   valorAnterior: number | null;
-  unidade: IndicatorUnit;
   status: IndicatorStatus;
   interpretacao: string;
   formula: string;
   substituicaoNumerica: string;
+  referencia: string;
 }
 
-export interface IndicadoresFundamentalistas {
-  liquidezCapitalGiro: FundamentalIndicator[];
-  estruturaEndividamento: FundamentalIndicator[];
-  rentabilidadeRetorno: FundamentalIndicator[];
+export interface RiskItem {
+  dimensao: 'Liquidez' | 'Operacional' | 'Patrimonial' | 'Endividamento' | 'Rentabilidade';
+  nivel: RiskLevel;
+  justificativa: string;
 }
 
-export interface DestaquePositivo {
+export interface PositiveHighlight {
   titulo: string;
-  contaOuIndicador: string;
-  variacaoHV: string;
+  conta: string;
+  variacaoHorizontal: string;
+  participacaoVertical: string;
   impactoFinanceiro: string;
-  analise: string;
+  descricao: string;
 }
 
-export interface PontoAtencao {
+export interface AttentionPoint {
   titulo: string;
-  contaOuIndicador: string;
-  severidade: 'Atenção' | 'Crítico';
-  variacaoHV: string;
-  recomendacaoPratica: string;
-  analise: string;
-}
-
-export type AIProviderType =
-  | 'openrouter'
-  | 'openai'
-  | 'anthropic'
-  | 'groq'
-  | 'deepseek'
-  | 'mistral'
-  | 'custom_openai';
-
-export interface AnalysisEngineMeta {
-  engineUsed: 'primary' | 'fallback';
-  provider: string;
-  providerLabel?: string;
-  model: string;
-  fallbackActivated: boolean;
-  fallbackAttempt?: number;
-  primaryFailureReason?: string;
+  conta: string;
+  severidade: 'Moderado' | 'Elevado' | 'Crítico';
+  variacaoHorizontal: string;
+  participacaoVertical: string;
+  descricao: string;
+  recomendacao: string;
 }
 
 export interface FinancialAnalysisResult {
-  auditoriaDados: AuditoriaDados;
-  saldosBalanco: SaldosBalanco;
-  saldosDre: SaldosDre;
-  linhasBalanco: StatementLineItem[];
-  linhasDre: StatementLineItem[];
-  resumoExecutivo: ResumoExecutivo;
-  indicadores: IndicadoresFundamentalistas;
-  destaquesEAtencoes: {
-    destaquesPositivos: DestaquePositivo[];
-    pontosAtencao: PontoAtencao[];
+  auditoria: {
+    empresa: string;
+    setorEstimado: string;
+    periodoAtual: string;
+    periodoAnterior: string | null;
+    moeda: string;
+    escalaOriginal: string;
+    suficienciaDados: 'Completa' | 'Parcial' | 'Insuficiente';
+    confirmacaoLeitura: string;
+    alertasDadosAusentes: string[];
+    informacoesAdicionaisRecomendadas: string[];
   };
-  _meta?: AnalysisEngineMeta;
+  balancoAtual: BalanceSheetSnapshot;
+  balancoAnterior: BalanceSheetSnapshot | null;
+  dreAtual: DreSnapshot;
+  dreAnterior: DreSnapshot | null;
+  analiseHorizontalVertical: AhAvLineItem[];
+  resumoExecutivo: {
+    paragrafo1SaudeOperacional: string;
+    paragrafo2EquilibrioFinanceiro: string;
+    paragrafo3VereditoGerencial: string;
+  };
+  mapaRiscos: RiskItem[];
+  conclusaoExecutiva: {
+    situacaoAtual: string;
+    principalProblema: string;
+    principalRisco: string;
+    prioridadeCorrecao: string;
+  };
+  indicadores: {
+    liquidez: FundamentalIndicator[];
+    estruturaCapital: FundamentalIndicator[];
+    rentabilidade: FundamentalIndicator[];
+  };
+  destaquesPositivos: PositiveHighlight[];
+  pontosAtencao: AttentionPoint[];
 }
 
-export interface FallbackProviderEntry {
-  id: string;
-  label: string;
-  provider: AIProviderType;
+export interface AIExecutionMeta {
+  provider: 'gemini' | 'openrouter';
   model: string;
-  apiKey: string;
-  customEndpoint?: string;
-  enabled: boolean;
+  fallbackUsed: boolean;
+  primaryError?: string;
+  durationMs: number;
+  timestamp: string;
 }
 
-export interface FallbackSettings {
-  globalEnabled: boolean;
-  timeoutSeconds: number;
-  simulatePrimaryFailure: boolean;
-  providers: FallbackProviderEntry[];
+export interface AIConfig {
+  primaryModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite';
+  thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH';
+  openRouter: {
+    enabled: boolean;
+    apiKey: string;
+    model: string;
+    temperature: number;
+    simulatePrimaryFailure: boolean;
+  };
 }
 
-export type ActiveTab =
-  | 'resumo'
-  | 'indicadores'
-  | 'destaques'
-  | 'simulador'
-  | 'fallback';
+export interface ExecutionLogEntry {
+  id: string;
+  timestamp: string;
+  fileName: string;
+  provider: 'gemini' | 'openrouter';
+  model: string;
+  fallbackUsed: boolean;
+  primaryError?: string;
+  durationMs: number;
+  status: 'sucesso' | 'erro';
+  errorMessage?: string;
+}
+
+export interface ServerHealthStatus {
+  ok: boolean;
+  geminiConfigured: boolean;
+  openRouterEnvConfigured: boolean;
+}

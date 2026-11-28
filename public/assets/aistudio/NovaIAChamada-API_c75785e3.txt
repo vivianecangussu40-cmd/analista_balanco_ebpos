@@ -1,0 +1,4 @@
+Gostaria de criar uma camada de IA que possa ser configurável.
+Crie uma aba para chamadas de fallback usando os padrões da openrouter. Ela deverá permitir informar uma outra chave de acesso e configuração de modelo de IA.
+Caso haja erro de execução no julgamento, a IA secundária deverá responder e deixar a experiência do usuário agradável e fluida.
+Crie esta melhoria de integração.
